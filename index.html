@@ -108,13 +108,14 @@
 
     <div class="row">
       <div><label for="widthMm" data-i18n="widthMm">Breite mm</label><input id="widthMm" type="number" value="57" min="15" max="60"></div>
-      <div><label for="heightMm" data-i18n="heightMm">Höhe mm</label><input id="heightMm" type="number" value="20" min="5" max="100"></div>
+      <div><label for="heightMm" data-i18n="heightMm">Höhe mm</label><input id="heightMm" type="number" value="20" min="5" max="300"></div>
     </div>
 
     <div class="row">
       <div><label for="density" data-i18n="density">Dichte</label><select id="density">
         <option value="light" data-i18n="thin">Dünn</option>
-        <option value="normal" selected data-i18n="normal">Normal</option>
+        <option value="medium" data-i18n="medium">Mittel (0A)</option>
+        <option value="normal" selected data-i18n="normal">Normal (App)</option>
         <option value="dark" data-i18n="thick">Dick</option>
       </select></div>
       <div><label for="copies" data-i18n="copies">Kopien</label><input id="copies" type="number" value="1" min="1" max="20"></div>
@@ -144,6 +145,18 @@
         <option value="stream78">zlib 32 KiB – komprimiert</option>
         <option value="raw28">zlib 1 KiB – unkomprimiert (alt)</option>
       </select>
+
+      <label for="dither" data-i18n="dither">Bilddruck-Optimierung</label>
+      <select id="dither">
+        <option value="fs" data-i18n="ditherFs">Floyd-Steinberg (feine Schrift)</option>
+        <option value="atkinson" data-i18n="ditherAtkinson">Atkinson (weicher)</option>
+        <option value="none" data-i18n="ditherNone">Hart schwarz/weiß</option>
+      </select>
+
+      <label for="threshold"><span data-i18n="threshold">Schwelle</span>: <span id="thresholdVal">128</span></label>
+      <input id="threshold" type="range" min="60" max="240" value="128">
+      <div class="check"><input id="qrMode" type="checkbox"><label for="qrMode" style="margin:0" data-i18n="qrMode">QR-Modus (scharf, ohne Rasterung)</label></div>
+      <div class="check"><input id="printPreview" type="checkbox"><label for="printPreview" style="margin:0" data-i18n="printPreview">1-Bit-Druckvorschau (genau wie gedruckt)</label></div>
 
       <div class="row">
         <div><label for="feedDots" data-i18n="feed">Vorschub</label><input id="feedDots" type="number" value="100" min="0" max="255"></div>
@@ -177,6 +190,7 @@
       <button id="clearBtn" class="danger" data-i18n="clearSheet">Blatt leeren 🗑️</button>
     </div>
     <div class="hint" data-i18n="previewHint">Die <b>blaue Unterkante</b> nach unten ziehen ändert die Höhe. Eckgriffe ändern die Gesamtgröße, Seitengriffe nur Breite oder Höhe. Mit <b>Umschalt</b> wird die gegenüberliegende Seite festgehalten.</div>
+    <div class="hint" data-i18n="pasteHint">Bild aus der Zwischenablage: <b>Strg+V</b> oder Rechtsklick in der Vorschau.</div>
     <div id="debugBox" style="display:none">
       <code id="hex">Noch kein Job erzeugt.</code>
     </div>
@@ -228,6 +242,11 @@
       <button id="scaleDown" data-i18n="scaleDown">− kleiner</button>
       <button id="scaleUp" data-i18n="scaleUp">+ größer</button>
     </div>
+    <button id="frontBtn" class="secondary" data-i18n="toFront">⬆️ In Vordergrund</button>
+    <div class="row">
+      <button id="fitHeightObjBtn" class="secondary" data-i18n="fitObjHeight">↕ An Höhe</button>
+      <button id="fitWidthObjBtn" class="secondary" data-i18n="fitObjWidth">↔ An Breite</button>
+    </div>
     <button id="deleteBtn" class="secondary" data-i18n="deleteSelection">Auswahl löschen</button>
     <button id="undoBtn" class="secondary" data-i18n="undo">Rückgängig</button>
     <button id="testBtn" class="secondary" data-i18n="loadTest">Testmuster laden</button>
@@ -238,6 +257,9 @@
 
 <script>
 const W = 384;
+// Reine UI-Grenze (kein Druckerlimit). Das Raster-Höhenfeld ist 16 Bit,
+// 300 mm = 2400 Punkte bleiben weit darunter.
+const MAX_HEIGHT_MM = 300;
 const $ = id => document.getElementById(id);
 
 /* ---------------- Sprache ---------------- */
@@ -249,7 +271,7 @@ const I18N = {
     btAuto: 'Automatische Verbindung',
     paper: 'Papier', paperContinuous: 'Endlos', paperGap: 'Spalt / Etikett',
     widthMm: 'Breite mm', heightMm: 'Höhe mm', density: 'Dichte',
-    thin: 'Dünn', normal: 'Normal', thick: 'Dick', copies: 'Kopien',
+    thin: 'Dünn', medium: 'Mittel (0A)', normal: 'Normal (App)', thick: 'Dick', copies: 'Kopien',
     invert: 'Farben invertieren', print: 'Drucken', advanced: 'Erweiterte Optionen',
     protocol: 'Protokoll', printerQueue: 'Warteschlange (USB-Fallback)',
     compression: 'Raster-Kompression', feed: 'Vorschub',
@@ -288,7 +310,19 @@ const I18N = {
     reconnectError: 'BLE erneut verbinden fehlgeschlagen: {0}',
     noCredit: 'Keine neuen Credits – 1 Credit nachgegeben (App-Fallback)',
     bleConnected: '● Bluetooth verbunden',
-    bleReady: '● Bereit – Drucker kann drucken'
+    bleReady: '● Bereit – Drucker kann drucken',
+    dither: 'Bilddruck-Optimierung', ditherFs: 'Floyd-Steinberg (feine Schrift)',
+    ditherAtkinson: 'Atkinson (weicher)', ditherNone: 'Hart schwarz/weiß',
+    threshold: 'Schwelle', pasteHint: 'Bild aus der Zwischenablage: <b>Strg+V</b> oder Rechtsklick in der Vorschau.',
+    toFront: '⬆️ In Vordergrund', fitObjHeight: '↕ An Höhe', fitObjWidth: '↔ An Breite',
+    noSelectionShort: 'Kein Objekt ausgewählt.', frontDone: 'Objekt nach vorn.',
+    fitHeightDone: 'Objekt an Höhe angepasst.', fitWidthDone: 'Objekt an Breite angepasst.',
+    pasteImage: 'Bild aus Zwischenablage eingefügt', pasteError: 'Kein Bild in der Zwischenablage.',
+    clipboardError: 'Zwischenablage nicht lesbar – bitte Strg+V nutzen.',
+    qrMode: 'QR-/DataMatrix-Modus (scharf, ohne Rasterung)', qrOn: 'QR-/DataMatrix-Modus aktiv – harte Kanten',
+    qrOff: 'QR-/DataMatrix-Modus aus',
+    barcodeDetected: 'Barcode/DataMatrix erkannt – hart gerastert: {0}',
+    printPreview: '1-Bit-Druckvorschau (genau wie gedruckt)'
   },
   en: {
     printerSettings: 'Printer & Settings', btManager: 'Bluetooth Manager',
@@ -297,7 +331,7 @@ const I18N = {
     btAuto: 'Automatic connection',
     paper: 'Paper', paperContinuous: 'Continuous', paperGap: 'Gap / Label',
     widthMm: 'Width mm', heightMm: 'Height mm', density: 'Density',
-    thin: 'Thin', normal: 'Normal', thick: 'Thick', copies: 'Copies',
+    thin: 'Thin', medium: 'Medium (0A)', normal: 'Normal (app)', thick: 'Thick', copies: 'Copies',
     invert: 'Invert colors', print: 'Print', advanced: 'Advanced options',
     protocol: 'Protocol', printerQueue: 'Queue (USB fallback)',
     compression: 'Raster compression', feed: 'Feed',
@@ -336,7 +370,19 @@ const I18N = {
     reconnectError: 'Reconnecting BLE failed: {0}',
     noCredit: 'No new credits – granted 1 credit (app fallback)',
     bleConnected: '● Bluetooth connected',
-    bleReady: '● Ready – printer can print'
+    bleReady: '● Ready – printer can print',
+    dither: 'Image print optimization', ditherFs: 'Floyd-Steinberg (fine text)',
+    ditherAtkinson: 'Atkinson (softer)', ditherNone: 'Hard black/white',
+    threshold: 'Threshold', pasteHint: 'Image from clipboard: <b>Ctrl+V</b> or right-click in the preview.',
+    toFront: '⬆️ Bring to front', fitObjHeight: '↕ Fit height', fitObjWidth: '↔ Fit width',
+    noSelectionShort: 'No object selected.', frontDone: 'Object moved to front.',
+    fitHeightDone: 'Object fitted to height.', fitWidthDone: 'Object fitted to width.',
+    pasteImage: 'Image pasted from clipboard', pasteError: 'No image in clipboard.',
+    clipboardError: 'Clipboard not readable – please use Ctrl+V.',
+    qrMode: 'QR/DataMatrix mode (sharp, no dithering)', qrOn: 'QR/DataMatrix mode on – hard edges',
+    qrOff: 'QR/DataMatrix mode off',
+    barcodeDetected: 'Barcode/DataMatrix detected – hard raster: {0}',
+    printPreview: '1-bit print preview (exactly as printed)'
   }
 };
 let lang = 'de';
@@ -399,6 +445,48 @@ let selected = -1;
 let drag = null;
 let sheetDrag = null;
 const imageCache = new Map();
+const binaryCache = new Map();
+
+// Barcodes/DataMatrix bestehen aus harten Modulen. Antialiasing und Fehlerdiffusion
+// erzeugen dort graue Pixel und damit weiße Löcher im Raster. Das Bild wird deshalb
+// vor dem Zeichnen in reines Schwarz/Weiß überführt.
+function binarizedImage(src, img) {
+  if (binaryCache.has(src)) return binaryCache.get(src);
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth || img.width;
+  c.height = img.naturalHeight || img.height;
+  const bctx = c.getContext('2d', { willReadFrequently: true });
+  bctx.drawImage(img, 0, 0);
+  const d = bctx.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < d.data.length; i += 4) {
+    const v = d.data[i] * 0.299 + d.data[i + 1] * 0.587 + d.data[i + 2] * 0.114;
+    const x = v < 128 ? 0 : 255;
+    d.data[i] = x; d.data[i + 1] = x; d.data[i + 2] = x; d.data[i + 3] = 255;
+  }
+  bctx.putImageData(d, 0, 0);
+  binaryCache.set(src, c);
+  return c;
+}
+
+function isBinaryArtwork(img) {
+  const c = document.createElement('canvas');
+  c.width = Math.min(256, img.naturalWidth || img.width);
+  c.height = Math.min(256, img.naturalHeight || img.height);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  let black = 0, white = 0, opaque = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 32) continue;
+    opaque++;
+    const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+    if (v < 64) black++;
+    else if (v > 192) white++;
+  }
+  if (!opaque) return false;
+  //labels with barcodes/text are almost purely black and white; photos are not.
+  return (black + white) / opaque > 0.90 && black / opaque > 0.03 && white / opaque > 0.05;
+}
 
 function syncHeight() {
   const h = Math.max(16, Math.round(parseFloat($('heightMm').value || 20) * 8));
@@ -533,10 +621,14 @@ function drawObject(o) {
   } else if (o.type === 'image') {
     const img = imageCache.get(o.src);
     if (img) {
+      const hard = $('qrMode').checked || o.binary;
+      const art = hard ? binarizedImage(o.src, img) : img;
+      ctx.imageSmoothingEnabled = !hard;
+      ctx.imageSmoothingQuality = 'high';
       ctx.translate(o.x, o.y);
       ctx.rotate((o.rot || 0) * Math.PI / 180);
       const s = o.scale || 1, bw = o.w * (o.sx || 1) * s, bh = o.h * (o.sy || 1) * s;
-      ctx.drawImage(img, -bw / 2, -bh / 2, bw, bh);
+      ctx.drawImage(art, -bw / 2, -bh / 2, bw, bh);
     }
   } else if (o.type === 'test') {
     const h = canvas.height;
@@ -594,7 +686,20 @@ function render() {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, canvas.height);
   objects.forEach(drawObject);
-  drawOverlay();
+  if ($('printPreview').checked) {
+    // Zeigt exakt das 1-Bit-Raster, das an den Drucker geht – ohne Auswahlrahmen.
+    octx.clearRect(0, 0, W, canvas.height);
+    const bits = bitmap();
+    const img = ctx.createImageData(W, canvas.height);
+    for (let i = 0, p = 0; i < W * canvas.height; i++, p += 4) {
+      const v = (bits[i >> 3] & (0x80 >> (i & 7))) ? 0 : 255;
+      img.data[p] = img.data[p + 1] = img.data[p + 2] = v;
+      img.data[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  } else {
+    drawOverlay();
+  }
   syncTextStyle();
   updateObjStatus();
   refreshHex();
@@ -673,7 +778,7 @@ overlay.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   if (sheetDrag) {
     const dots = Math.round(sheetDrag.startDots + (e.clientY - sheetDrag.startY) * sheetDrag.scale);
-    const mm = Math.max(5, Math.min(100, Math.round(dots / 8)));
+    const mm = Math.max(5, Math.min(MAX_HEIGHT_MM, Math.round(dots / 8)));
     if (parseInt($('heightMm').value, 10) !== mm) { $('heightMm').value = mm; clampObjects(); render(); }
     return;
   }
@@ -744,7 +849,7 @@ function fitHeightToContent() {
   snapshot();
   const dy = b.minY < 8 ? 8 - b.minY : 0;
   if (dy) for (const o of objects) o.y += dy;
-  const mm = Math.max(5, Math.min(100, Math.ceil((b.maxY + dy + 8) / 8)));
+  const mm = Math.max(5, Math.min(MAX_HEIGHT_MM, Math.ceil((b.maxY + dy + 8) / 8)));
   if (parseInt($('heightMm').value, 10) !== mm) $('heightMm').value = mm;
   render();
   status(t('heightFit', mm), 'ok');
@@ -834,6 +939,33 @@ function transformSelected(fn) {
   render();
 }
 
+function bringToFront() {
+  if (selected < 0 || !objects[selected]) { status(t('noSelectionShort'), 'err'); return; }
+  snapshot();
+  const [o] = objects.splice(selected, 1);
+  objects.push(o);
+  selected = objects.length - 1;
+  render();
+  status(t('frontDone'), 'ok');
+}
+
+function fitSelectedTo(dim) {
+  if (selected < 0 || !objects[selected]) { status(t('noSelectionShort'), 'err'); return; }
+  transformSelected(o => {
+    const s = o.scale || 1;
+    if (dim === 'height') {
+      if (o.type === 'image') o.sy = canvas.height / (o.h * s);
+      else o.scale = s * canvas.height / baseBox(o).h;
+      o.y = canvas.height / 2;
+    } else {
+      if (o.type === 'image') o.sx = W / (o.w * s);
+      else o.scale = s * W / baseBox(o).w;
+      o.x = W / 2;
+    }
+  });
+  status(dim === 'height' ? t('fitHeightDone') : t('fitWidthDone'), 'ok');
+}
+
 $('drawTextBtn').addEventListener('click', addText);
 $('testBtn').addEventListener('click', loadTest);
 $('fitBtn').addEventListener('click', fitHeightToContent);
@@ -859,6 +991,18 @@ $('undoBtn').addEventListener('click', () => {
   if (!history.length) return;
   objects = JSON.parse(history.pop()); selected = -1; render();
 });
+$('frontBtn').addEventListener('click', bringToFront);
+$('fitHeightObjBtn').addEventListener('click', () => fitSelectedTo('height'));
+$('fitWidthObjBtn').addEventListener('click', () => fitSelectedTo('width'));
+$('threshold').addEventListener('input', e => {
+  $('thresholdVal').textContent = e.target.value;
+  render();
+});
+$('qrMode').addEventListener('change', e => {
+  status(e.target.checked ? t('qrOn') : t('qrOff'), 'info');
+  render();
+});
+$('printPreview').addEventListener('change', () => render());
 $('rotL').addEventListener('click', () => transformSelected(o => { o.rot = ((o.rot || 0) + 270) % 360; }));
 $('rotR').addEventListener('click', () => transformSelected(o => { o.rot = ((o.rot || 0) + 90) % 360; }));
 $('scaleUp').addEventListener('click', () => transformSelected(o => { o.scale = Math.min(6, (o.scale || 1) * 1.15); }));
@@ -871,13 +1015,14 @@ function addImageFile(file, at = null) {
     const img = new Image();
     img.onload = () => {
       imageCache.set(reader.result, img);
+      const binary = isBinaryArtwork(img);
       const fit = Math.min(1, (W - 16) / img.width, (canvas.height - 16) / img.height);
       objects.push({ type: 'image', x: at ? at.x : W / 2, y: at ? at.y : canvas.height / 2,
-        src: reader.result, w: img.width * fit, h: img.height * fit, scale: 1, rot: 0 });
+        src: reader.result, w: img.width * fit, h: img.height * fit, scale: 1, rot: 0, binary });
       selected = objects.length - 1;
       clampObjects();
       fitHeightToContent();
-      status(t('imageAdded', file.name), 'ok');
+      status(t(binary ? 'barcodeDetected' : 'imageAdded', file.name), 'ok');
     };
     img.src = reader.result;
   };
@@ -910,19 +1055,80 @@ previewWrap.addEventListener('drop', e => {
   else status(t('dropError'), 'err');
 });
 
+/* ---------------- Zwischenablage ---------------- */
+function pasteClipboardItems(items) {
+  for (const item of items) {
+    if (item.type && item.type.startsWith('image/') && item.getAsFile) {
+      const file = item.getAsFile();
+      if (file) { addImageFile(file); return true; }
+    }
+  }
+  return false;
+}
+window.addEventListener('paste', e => {
+  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (pasteClipboardItems([...(e.clipboardData?.items || [])])) e.preventDefault();
+});
+previewWrap.addEventListener('contextmenu', async e => {
+  e.preventDefault();
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('Clipboard API fehlt');
+    const items = await navigator.clipboard.read();
+    let done = false;
+    for (const item of items) {
+      const type = item.types.find(x => x.startsWith('image/'));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      const file = new File([blob], 'clipboard.' + type.split('/')[1], { type });
+      addImageFile(file, pointerPos(e));
+      done = true;
+      break;
+    }
+    if (!done) status(t('pasteError'), 'err');
+  } catch (err) {
+    console.log('Clipboard read:', err.message);
+    status(t('clipboardError'), 'err');
+  }
+});
+
 /* ---------------- Bitmap & Protokoll ---------------- */
 function bitmap() {
-  const data = ctx.getImageData(0, 0, W, canvas.height).data;
-  const stride = W / 8;
-  const out = new Uint8Array(stride * canvas.height);
+  const h = canvas.height, stride = W / 8;
+  const data = ctx.getImageData(0, 0, W, h).data;
   const inv = $('invert').checked;
-  for (let y = 0; y < canvas.height; y++) {
+  const lum = new Float32Array(W * h);
+  for (let i = 0, p = 0; i < W * h; i++, p += 4) {
+    const v = data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+    lum[i] = inv ? 255 - v : v;
+  }
+  const out = new Uint8Array(stride * h);
+  const threshold = parseInt($('threshold').value, 10);
+  const setPixel = (x, y) => { out[y * stride + (x >> 3)] |= 0x80 >> (x & 7); };
+
+  if ($('qrMode').checked || $('dither').value === 'none') {
+    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+      if (lum[y * W + x] < threshold) setPixel(x, y);
+    }
+    return out;
+  }
+
+  // Fehlerdiffusion erhaelt feine Striche in Bildern, die eine harte Schwelle
+  // einfach wegwirft. Das entspricht der deutlich besseren App-Wiedergabe.
+  const fs = $('dither').value === 'fs';
+  const weights = fs
+    ? [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]]
+    : [[1, 0, 1 / 8], [2, 0, 1 / 8], [-1, 1, 1 / 8], [0, 1, 1 / 8], [1, 1, 1 / 8], [0, 2, 1 / 8]];
+  for (let y = 0; y < h; y++) {
     for (let x = 0; x < W; x++) {
-      const i = (y * W + x) * 4;
-      const lum = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-      let dark = lum < 128;
-      if (inv) dark = !dark;
-      if (dark) out[y * stride + (x >> 3)] |= 0x80 >> (x & 7);
+      const i = y * W + x;
+      const old = lum[i];
+      const dark = old < threshold;
+      if (dark) setPixel(x, y);
+      const err = old - (dark ? 0 : 255);
+      for (const [dx, dy, w] of weights) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && nx < W && ny >= 0 && ny < h) lum[ny * W + nx] += err * w;
+      }
     }
   }
   return out;
@@ -993,7 +1199,7 @@ async function buildJob(rows, index = 0, printNum = 1, heightOverride = null, ej
   let p = [];
 
   if (proto === 'escpos') {
-    const d = { light: 5, normal: 8, dark: 12 }[dens];
+    const d = { light: 5, medium: 7, normal: 8, dark: 12 }[dens];
     p.push(B(0x1B, 0x40), new Uint8Array(6), B(0x1D, 0x4C, 0x00, 0x00),
       B(0x1D, 0x57), le16(W), B(0x1B, 0x33, 0x00), B(0x1B, 0x4E, 0x07, d),
       B(0x1D, 0x76, 0x30, 0x00), le16(wBytes), le16(h), rows, B(0x0C), B(0x1B, 0x4A, feed));
@@ -1002,7 +1208,8 @@ async function buildJob(rows, index = 0, printNum = 1, heightOverride = null, ej
     // Der App-Preview-Pfad nutzt paperType=1, index=0..printNum-1.
     const paperType = gap ? 2 : 1;
     // P50-Map: Gear 1 -> 03, Gear 3 -> 0E (App-Default), sonst -> 0A.
-    const d = { light: 3, normal: 14, dark: 14 }[dens];
+    // "Normal" bleibt beim App-Standard 0E; "Mittel" bietet das oft schärfere 0A.
+    const d = { light: 3, medium: 10, normal: 14, dark: 14 }[dens];
     const wake = new Uint8Array(6);
     const enable = B(0x1F, 0xC0, 0x01, 0x00);
     const forward100 = B(0x1B, 0x4A, 100, 0x00, 0x00);
@@ -1051,7 +1258,7 @@ async function buildJob(rows, index = 0, printNum = 1, heightOverride = null, ej
       p.push(stop);
     }
   } else if (proto === 'l11') {
-    const d = { light: 1, normal: 2, dark: 3 }[dens];
+    const d = { light: 1, medium: 2, normal: 2, dark: 3 }[dens];
     p.push(B(0x1F, 0x70, 0x02, d), new Uint8Array(15), B(0x10, 0xFF, 0xF1, 0x02),
       B(0x1D, 0x76, 0x30, 0x00), le16(wBytes), le16(h), rows,
       gap ? B(0x1D, 0x0C) : B(0x1B, 0x4A, feed), B(0x10, 0xFF, 0xF1, 0x45));
@@ -1460,7 +1667,8 @@ $('textTestBtn').addEventListener('click', () => {
 });
 $('feedBtn').addEventListener('click', async () => send(await buildFeed()));
 $('heightMm').addEventListener('change', () => { clampObjects(); render(); });
-['protocol', 'media', 'density', 'compression', 'invert', 'slowMode'].forEach(id => $(id).addEventListener('change', refreshHex));
+['protocol', 'media', 'density', 'compression', 'dither', 'threshold', 'invert', 'slowMode']
+  .forEach(id => $(id).addEventListener('change', render));
 
 applyLang();
 // Beim Start nur still versuchen (ohne Dialog, braucht kein Klick).
